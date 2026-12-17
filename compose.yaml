@@ -1,5 +1,6 @@
 services:
   db:
+    restart: unless-stopped
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: applypilot
@@ -13,6 +14,7 @@ services:
       timeout: 5s
       retries: 12
   backend:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: infrastructure/backend.Dockerfile
@@ -20,12 +22,14 @@ services:
       DATABASE_URL: postgresql+psycopg://applypilot:${POSTGRES_PASSWORD}@db:5432/applypilot
       DRY_RUN: "true"
       ALLOW_NOTIFICATIONS: "false"
+      DESKTOP_OAUTH: "false"
     depends_on:
       db:
         condition: service_healthy
     volumes:
       - ./documents:/var/applypilot/documents
       - ./generated:/var/applypilot/generated
+      - ./data/compose:/var/applypilot/data
       - ./data/minilm:/var/applypilot/data/minilm:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
@@ -33,6 +37,7 @@ services:
       timeout: 5s
       retries: 12
   frontend:
+    restart: unless-stopped
     build:
       context: .
       dockerfile: infrastructure/frontend.Dockerfile
@@ -41,5 +46,11 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(async r => { if (!r.ok || !(await r.json()).ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 30s
 volumes:
   postgres:

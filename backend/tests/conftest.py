@@ -11,7 +11,10 @@ os.environ.update(
     DATABASE_URL="",
     DRY_RUN="true",
     ALLOW_NOTIFICATIONS="false",
+    PERSONAL_REPORTS_SMTP="false",
     GMAIL_ENABLED="false",
+    ASHBY_API_KEY="",
+    LEVER_API_KEY="",
     EMBEDDING_MODEL=str(Path(temp.name) / "empty"),
 )
 from app.db import Row, engine

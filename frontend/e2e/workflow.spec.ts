@@ -35,7 +35,9 @@ test("isolated profile through reviewed local form, tracking and report", async 
   await dialog.locator('[name="location"]').fill("India");
   await dialog
     .locator('[name="description"]')
-    .fill("Python SQL developer, fresher");
+    .fill(
+      "Python SQL developer, fresher. Send your resume to jobs@example.invalid.",
+    );
   await dialog.getByRole("button", { name: "Import job" }).click();
   await page.locator(".jobName").first().click();
   await button("Prepare materials").click();
@@ -46,8 +48,18 @@ test("isolated profile through reviewed local form, tracking and report", async 
   await button("Validate dry run").click();
   await expect(page.getByText("Dry run complete. Nothing sent.")).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(dialog.getByLabel("Published contact")).toHaveValue(
+    "jobs@example.invalid",
+  );
+  await dialog.getByLabel("Attach tailored resume").check();
+  const download = page.waitForEvent("download");
+  await button("Download unsent .eml").click();
+  await expect((await download).suggestedFilename()).toMatch(
+    /^draft-\d+\.eml$/,
+  );
   await page.locator('select[name="status"]').selectOption("Needs Review");
   await page.locator('[name="notes"]').fill("Test only");
+  await dialog.locator('[name="follow_up"]').fill("2020-01-01");
   await button("Save tracking").click();
   await expect(page.getByText("Tracking updated")).toBeVisible();
   await page.keyboard.press("Escape");
@@ -59,7 +71,55 @@ test("isolated profile through reviewed local form, tracking and report", async 
   await expect(page.getByText(/Report saved/).first()).toBeVisible();
   await button("Notifications").click();
   await expect(dialog).toContainText("Applications submitted · 0");
+  await expect(dialog).toContainText("jobs@example.invalid");
+  await expect(dialog).toContainText("Overdue");
+  await button("Snooze until tomorrow").click();
+  await expect(dialog).not.toContainText("Overdue");
+  await expect(dialog).toContainText("Applications submitted · 0");
   await page.keyboard.press("Escape");
+  await button("Dashboard").click();
+  await button("Review drafts").click();
+  await button("Review draft").click();
+  await expect(dialog.getByLabel("Email body")).toHaveValue(
+    /Fixture Candidate/,
+  );
+  await page.keyboard.press("Escape");
+  await button("Integrations").click();
+  await page.locator('input[accept=".eml"]').setInputFiles({
+    name: "alert.eml",
+    mimeType: "message/rfc822",
+    buffer: Buffer.from(
+      "Subject: Job alert\n\nhttps://www.linkedin.com/jobs/view/123456789?trackingId=abc",
+    ),
+  });
+  await button("Classify email").click();
+  await expect(
+    page.getByText("Suggestion added to notifications"),
+  ).toBeVisible();
+  await button("Notifications").click();
+  await button("Review LinkedIn job").click();
+  await expect(dialog.locator('[name="url"]')).toHaveValue(
+    "https://www.linkedin.com/jobs/view/123456789",
+  );
+  await dialog.locator('[name="company"]').fill("Example");
+  await dialog.locator('[name="title"]').fill("Test Role");
+  await dialog.getByRole("button", { name: "Import job" }).click();
+  await expect(dialog.getByText("Already tracked")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(button("Enable daily email")).toBeDisabled();
+  await page.getByText("Connect my Gmail for reports").click();
+  await expect(button("Sign in with Google")).toBeEnabled();
+  await expect(page.getByLabel("Desktop OAuth client JSON")).toHaveAttribute(
+    "required",
+    "",
+  );
+  await button("View last report").click();
+  await expect(dialog).toContainText("Hiring email drafts · 1");
+  await page.keyboard.press("Escape");
+  await button("Add Himalayas").click();
+  await expect(page.getByText("India and worldwide · Himalayas")).toBeVisible();
+  await button("Add HN Hiring").click();
+  await expect(page.getByText("Who is hiring? · HN Hiring")).toBeVisible();
   for (const name of [
     "Analytics",
     "Recommended Jobs",

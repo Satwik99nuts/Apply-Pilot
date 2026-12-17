@@ -53,6 +53,14 @@ def extract(d):
             text,
             re.I,
         )
+        if not m:
+            # A standalone requirement, e.g. "3+ years, strong Python", can omit
+            # the noun "experience". Avoid company ages and product milestones.
+            m = re.search(
+                r"(?:^|[.:;\n•])\s*(?:minimum\s+|at least\s+)?(\d{1,2})\s*\+\s*(?:years?|yrs?)\b(?=\s*[,;:])",
+                text,
+                re.I,
+            )
         if m:
             d.experience = float(next(x for x in m.groups() if x))
         elif re.search(
@@ -280,10 +288,31 @@ def assess(d, p, c, closed=False, today=None):
         "trainee",
         "graduate",
     }
-    if c.roles and not any(
-        ((terms(r) - generic) and (terms(r) - generic) <= title) or terms(r) <= title
-        for r in c.roles
-    ):
+
+    def relevant_role(role):
+        words = terms(role)
+        if not words:
+            return False
+        if words <= title:
+            return True
+        specific = words - generic
+        if not specific or not specific <= title:
+            return False
+        if words & {"engineer", "engineering", "developer"}:
+            return bool(
+                title
+                & {
+                    "engineer",
+                    "engineering",
+                    "developer",
+                    "programmer",
+                    "intern",
+                    "internship",
+                }
+            )
+        return True
+
+    if c.roles and not any(relevant_role(r) for r in c.roles):
         review.append("Check relevance to target roles")
     known = {normalize(k).lower() for k in p.skills + p.frameworks + p.languages}
     found = [k for k in d.skills if normalize(k).lower() in known]
@@ -392,6 +421,12 @@ def rescore(s, force=True):
     for j, m, a in s.execute(q).all():
         data = JobInput(**{k: v for k, v in j.data.items() if k in JobInput.model_fields})
         result = assess(data, p, c, j.closed)
+        if j.data["source"] == "HN Hiring" and result["eligibility"] != "Ineligible":
+            result["review"].append(
+                "Check the poster, role and location in the original hiring thread"
+            )
+            result["eligibility"] = "Review"
+            result["confidence"] = "Low" if result["confidence"] == "Low" else "Medium"
         if not m:
             m = Match(job_id=j.id)
             s.add(m)

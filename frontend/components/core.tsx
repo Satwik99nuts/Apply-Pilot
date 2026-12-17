@@ -51,10 +51,18 @@ export type Preferences = {
   weights: Record<string, number>;
   mode: string;
   enabled: boolean;
+  email_reports: boolean;
+  gmail_alert_links: boolean;
+  recover_reports: boolean;
   zone: string;
   schedule: Record<string, string>;
 };
 export type Job = {
+  draft: {
+    subject: string;
+    body: string;
+    contacts: { email: string; evidence: string; explicit: boolean }[];
+  } | null;
   id: number;
   company: string;
   title: string;
@@ -113,6 +121,13 @@ export type Resume = {
   details: { changes?: string[]; template?: string };
 };
 export type State = {
+  google_reports: {
+    desktop: boolean;
+    waiting: boolean;
+    has_client: boolean;
+    message: string;
+  };
+  report_channel: string;
   today: string;
   profile: Profile;
   revision: number;
@@ -159,6 +174,7 @@ export type State = {
     notes: string;
   }[];
   notifications: {
+    links: { source: string; url: string; label: string }[];
     id: number;
     kind: string;
     title: string;
@@ -321,7 +337,7 @@ export function Badge({ value }: { value: string }) {
           ? "good"
           : ["Ineligible", "Failed", "Expired", "Rejected"].includes(value)
             ? "bad"
-            : value.includes("Review")
+            : value.includes("Review") || value === "Unconfirmed"
               ? "warn"
               : "")
       }
@@ -382,7 +398,13 @@ export function JobRows({
                   {j.location || "Unknown"}
                 </span>
               </td>
-              <td>{tracker ? date(j.application.follow_up) : j.source}</td>
+              <td>
+                {tracker ? (
+                  date(j.application.follow_up)
+                ) : (
+                  <SourceName job={j} />
+                )}
+              </td>
               <td>
                 {tracker ? (
                   <Badge value={j.application.status} />
@@ -427,6 +449,21 @@ export function JobRows({
         </tbody>
       </table>
     </div>
+  );
+}
+export function SourceName({ job }: { job: Job }) {
+  return job.source === "Himalayas" ? (
+    <a
+      href="https://himalayas.app"
+      className="underline"
+      target="_blank"
+      rel="noreferrer"
+      onClick={(e) => e.stopPropagation()}
+    >
+      Himalayas
+    </a>
+  ) : (
+    <>{job.source}</>
   );
 }
 export function Listings({

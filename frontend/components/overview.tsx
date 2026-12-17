@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import {
   BriefcaseBusiness,
+  Mail,
   BadgeCheck,
   Sparkles,
   Send,
@@ -340,9 +341,42 @@ export function Outcomes() {
 export default function Overview() {
   const { s, go, upload } = useApp();
   const verify = !!s.resumes.length || !!s.profile.name;
+  const drafts = s.jobs.filter((j) => j.draft).length;
+  const waiting = s.jobs.filter(
+    (j) => j.application.attempted && !j.application.submitted,
+  ).length;
   return (
     <>
       <Metrics />
+      {s.profile.verified && (drafts > 0 || waiting > 0) && (
+        <div className="banner row wrap">
+          <span className="bannerIcon">
+            <Mail />
+          </span>
+          <div className="grow">
+            <h3>
+              {drafts} unsent hiring {drafts === 1 ? "draft" : "drafts"} ·{" "}
+              {waiting} awaiting a receipt
+            </h3>
+            <p>
+              {s.preferences.email_reports &&
+              s.report_channel &&
+              s.preferences.enabled
+                ? "Daily email scheduled for " +
+                  s.preferences.schedule.report +
+                  " · " +
+                  s.preferences.zone
+                : "Daily email is off. Check the address and instructions before using each draft."}
+            </p>
+          </div>
+          <Button variant="outline" onClick={() => go("Integrations")}>
+            Report settings
+          </Button>
+          <Button onClick={() => go("Email Drafts")}>
+            Review drafts <ArrowRight />
+          </Button>
+        </div>
+      )}
       {!s.profile.verified && (
         <div className="banner row">
           <span className="bannerIcon">

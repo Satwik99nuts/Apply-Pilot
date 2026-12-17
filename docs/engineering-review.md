@@ -1,5 +1,11 @@
 # ApplyPilot engineering review
 
+## Follow-up verification · Discovery and personal reports
+
+The expanded suite passed 78 backend tests and both synthetic browser workflows. The deployed local build was also checked at 390 px and 1440 px. The two new public connectors returned 48 jobs in the verification snapshot. Repeat discovery preserved unique job and application records. The original results below describe the earlier four-board run.
+
+The draft workflow shows published addresses and supporting text, supports tailored PDF attachments in unsent email files and distinguishes reported attempts from employer receipts. Tests covered ambiguous addresses, contact exclusions, stale files, employer receipts, duplicate prevention, daily task execution, mailbox identity checks and a simulated provider timeout. Gmail sign-in and message delivery used mocks. Live verification still needs an authorized Google desktop client and a user-enabled daily delivery. Detailed personal results remain local.
+
 **15 December 2026 · Windows · Local Assisted mode · Dry run**
 
 The core workflow passed with a local candidate PDF, the installed MiniLM model and public jobs. No application, email or notification was sent. The test used a temporary profile. The running workspace still requires the candidate to verify their own facts. The app remains a single-user tool intended for loopback.

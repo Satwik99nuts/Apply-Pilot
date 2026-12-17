@@ -12,6 +12,12 @@
 - [x] Verify startup, shutdown, repeated sync, model inference and Git exclusions
 - [x] Verify the candidate's resume in an isolated workflow and inspect personalized PDFs
 - [x] Validate the scheduler clock, SQLite integrity and a temporary PostgreSQL 18.6 cluster
+- [x] Verify two additional recurring searches, contact extraction, email draft exports, receipt handling and simulated private email delivery
+- [x] Clear or snooze due follow-ups from Notifications with timeline history and stale-date protection
+- [x] Parse supported LinkedIn, Indeed and Naukri alerts for reviewed import
+- [x] Bind approvals to the exact preview and test authorized Ashby submission with mocks
+- [x] Add private host restart policies and optional same-day report recovery
+- [ ] Verify the first real Gmail daily report with the account holder's consent
 - [ ] Validate Compose and PostgreSQL on a Docker host
 - [ ] Validate authorized optional connections with the account holder when configured
 - [ ] Address longer-term document and scaling improvements in ROADMAP.md

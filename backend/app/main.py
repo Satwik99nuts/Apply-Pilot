@@ -11,8 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import tracker
-from .assistance import approve, packet
+from . import google_reports, outreach, tracker
+from .assistance import approve, packet, sign
 from .db import (
     HOME,
     ROOT,
@@ -40,7 +40,8 @@ from .discovery import csv_import, resolve_link, sync, upsert
 from .integrations import configured, import_email, ollama
 from .matching import rescore
 from .profile import bootstrap, current, prefs, save_profile, upload
-from .schemas import STATES, JobInput, Preferences, Profile, Source
+from .reports import report_channel
+from .schemas import STATES, JobInput, PacketApproval, Preferences, Profile, Source
 from .similarity import encoder
 from .workers import run_task, start
 
@@ -121,6 +122,8 @@ def state(s: DB):
         ]
 
     jobs = []
+    candidate = current(s)
+    config = prefs(s)
     milestones = {}
     for key, status in s.execute(select(History.application_id, History.status).distinct()):
         milestones.setdefault(key, set()).add(status)
@@ -138,6 +141,7 @@ def state(s: DB):
                 "updated": j.updated,
                 "saved": j.saved,
                 "match": m.result,
+                "draft": outreach.draft_for(j, a, m.result, candidate, config.mode),
                 "application": {
                     **fields(a),
                     "stages": sorted(milestones.get(a.id, set()) | {a.status}),
@@ -147,10 +151,12 @@ def state(s: DB):
     c = s.get(Candidate, 1)
     return dict(
         today=now().date(),
-        profile=current(s),
+        profile=candidate,
+        report_channel=report_channel(candidate),
+        google_reports=google_reports.status(),
         sources=c.sources,
         revision=c.revision,
-        preferences=prefs(s),
+        preferences=config,
         states=STATES,
         jobs=jobs,
         boards=allrows(Board),
@@ -195,6 +201,8 @@ def file_for(key: int, fmt: str, s: DB):
 
 @app.put("/api/preferences")
 def settings(body: Preferences, s: DB):
+    if body.email_reports and not prefs(s).email_reports and not report_channel(current(s)):
+        raise ValueError("Connect your verified mailbox in Integrations first")
     if body.mode != "Automatic" or not body.enabled:
         for a in s.scalars(select(Application).where(Application.approval != "")):
             a.approval = ""
@@ -275,6 +283,8 @@ def history(key: int, s: DB):
 
 
 app.include_router(tracker.router)
+app.include_router(outreach.router)
+app.include_router(google_reports.router)
 
 
 @app.post("/api/tasks/{name}")
@@ -301,12 +311,13 @@ def dismiss(key: int, s: DB):
 @app.get("/api/applications/{key}/packet")
 def preview(key: int, s: DB):
     rescore(s, False)
-    return packet(s, get(s, Application, key))
+    data = packet(s, get(s, Application, key))
+    return {**data, "preview_hash": sign(data)}
 
 
 @app.post("/api/applications/{key}/approve")
-def allow(key: int, s: DB):
-    approve(s, get(s, Application, key))
+def allow(key: int, s: DB, body: PacketApproval):
+    approve(s, get(s, Application, key), body.preview_hash)
     return {"message": "Approved for next queue run"}
 
 

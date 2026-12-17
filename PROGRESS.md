@@ -38,4 +38,34 @@ Continue by reading AGENTS.md and README.md. Check the running local server befo
 
 ## Repository preparation
 
+The initial code was published on main. The detailed local report and private candidate files remain outside version control.
+
 Prepared the application, tests, deployment files and documentation for GitHub. The public engineering review retains the verification matrix and omits personal results. Private inputs, generated reports, credentials, local model files and databases stay outside Git.
+
+## Broader discovery and hiring drafts
+
+Added recurring remote internship and entry-level searches from Himalayas and monthly Hacker News hiring posts via the public search API. A two-pass isolated search added 48 jobs and zero duplicates on the second pass. Both sources are also enabled in the local workspace. Added a hiring contact review page, local email export with optional tailored PDF, sent-folder attempt logging and an independent, single-recipient daily digest. Credentials are absent on this checkout. Live email remains disabled pending mailbox authorization.
+
+The Google sign-in flow accepts a local Desktop OAuth client through Integrations. Google mailbox identity must match the verified profile. Delivery requires a separate toggle and a daily database reservation. A report cannot change the employer submission count. Missing mailbox access leaves a local report available. See [the connection instructions](docs/integrations.md#daily-email-to-me).
+
+The final run passed 78 backend tests, Ruff, Alembic checks, both Playwright scenarios, TypeScript, ESLint, a production build and a local restart. Native PostgreSQL smoke checks also passed during this update. The dashboard, draft editor, setup panel and report preview fit 390 px and 1440 px screens. All six live sources synced twice with no duplicates on repeat. Matching now handles standalone experience requirements and checks technical role names more closely. OAuth, Gmail delivery and SMTP were simulated. No applicant data or email was sent to an employer.
+
+## Follow-up reminders · December 17, 2026
+
+Notifications now distinguishes overdue follow-ups from those due today and lists the oldest first. Clear a reminder or snooze it for one or seven days from today. The API checks the displayed date during the update so a stale action cannot overwrite a changed date. The existing follow-up field and application timeline store the result without a schema change.
+
+All 82 pytest cases, Ruff, ESLint, TypeScript, the production build and both isolated Playwright scenarios passed. The synthetic workflow snoozed an overdue reminder and verified zero submissions. Live delivery, Docker and PostgreSQL were not exercised in this pass.
+
+## Reviewed platform alerts
+
+Added local parsing of direct LinkedIn, Indeed and Naukri links, stored with each notification by migration 28da6bc751ff. Job creation requires review. Gmail body access for new job alerts is an independent, off-by-default setting. Four focused synthetic alert tests passed, including both Gmail consent states.
+
+## Approved application queue
+
+Added an Ashby adapter for an employer-authorized posting and bound Lever and Ashby approvals to the preview hash. Twelve focused automation tests passed with synthetic data and mocked requests, covering stale previews, revoke, dry run, blocked or missing receipts and unexpected questions.
+
+## Private host and report recovery
+
+Compose now restarts services with Docker, checks the dashboard proxy and uses an isolated private data directory. Desktop OAuth is disabled inside containers. Missed reports can run later the same day with explicit opt-in. The application queue is excluded from recovery.
+
+All 95 pytest cases, Ruff, ESLint, TypeScript, production build and both isolated Playwright scenarios passed. A synthetic SQLite migration preserved an existing notification, rolled back and upgraded again. Alembic checks and the temporary native PostgreSQL 18.6 smoke test passed. Compose YAML, restart, loopback and dry-run defaults were checked statically. Docker was unavailable. No external deployment, live mail, inbox reads or employer submission took place.

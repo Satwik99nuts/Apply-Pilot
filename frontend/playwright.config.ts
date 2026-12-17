@@ -37,11 +37,13 @@ export default defineConfig({
         DRY_RUN: "true",
         GMAIL_ENABLED: "false",
         ALLOW_NOTIFICATIONS: "false",
+        PERSONAL_REPORTS_SMTP: "false",
         EMBEDDING_MODEL: personal
           ? path.resolve("../data/minilm")
           : path.join(home, "no-model"),
         OLLAMA_MODEL: "",
         LEVER_API_KEY: "",
+        ASHBY_API_KEY: "",
         LEVER_APPROVED_BOARD: "",
       },
     },

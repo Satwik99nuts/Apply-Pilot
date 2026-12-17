@@ -1,5 +1,6 @@
 """Optional read-only inbox and outbound summary integrations. All disabled by default."""
 
+import base64
 import hashlib
 import os
 import re
@@ -11,6 +12,7 @@ from email.message import EmailMessage
 import httpx
 from sqlalchemy import select
 
+from .alerts import alert_links
 from .db import HOME, Notice, record
 
 
@@ -34,6 +36,12 @@ def configured():
             os.getenv("LEVER_API_KEY")
             and os.getenv("LEVER_APPROVED_BOARD")
             and enabled("LEVER_BASIC_FORM_CONFIRMED")
+        ),
+        ashby=bool(
+            os.getenv("ASHBY_API_KEY")
+            and os.getenv("ASHBY_APPROVED_BOARD")
+            and os.getenv("ASHBY_APPROVED_POSTING")
+            and enabled("ASHBY_BASIC_FORM_CONFIRMED")
         ),
         notifications=enabled("ALLOW_NOTIFICATIONS") and not dry(),
         ollama=bool(os.getenv("OLLAMA_MODEL")),
@@ -68,32 +76,49 @@ def classify(text):
     return next((k for k, p in RULES if re.search(p, text, re.I)), "Unclassified")
 
 
-def suggest(s, key, subject, body):
+def suggest(s, key, subject, body, links=None):
     if s.scalar(select(Notice.id).where(Notice.external_id == key)):
         return 0
+    links = links or alert_links(body)
     kind = classify(subject + " " + body)
+    if links and kind == "Unclassified":
+        kind = "Job alert"
     if kind == "Unclassified":
         return 0
-    s.add(Notice(external_id=key, title=subject[:300], kind=kind, details=body[:5000]))
+    s.add(
+        Notice(
+            external_id=key,
+            title=subject[:300],
+            kind=kind,
+            details=body[:5000],
+            links=links if kind == "Job alert" else [],
+        )
+    )
     return 1
 
 
-def import_email(s, raw):
+def message_parts(raw):
     if len(raw) > 3000000:
         raise ValueError("Use a message smaller than 3 MB")
     msg = message_from_bytes(raw, policy=policy.default)
-    body = msg.get_body(preferencelist=("plain", "html"))
+    body = msg.get_body(preferencelist=("html", "plain"))
     if not body:
         raise ValueError("No readable message body")
     try:
         value = body.get_content()
     except (LookupError, UnicodeError, KeyError):
         raise ValueError("Check the message text encoding") from None
-    if body.get_content_type() == "text/html":
+    rich = body.get_content_type() == "text/html"
+    links = alert_links(value, rich)
+    if rich:
         from .discovery import plain
 
         value = plain(value)
-    return suggest(s, hashlib.sha256(raw).hexdigest(), str(msg.get("subject", "")), value)
+    return str(msg.get("subject", "")), value, links
+
+
+def import_email(s, raw):
+    return suggest(s, hashlib.sha256(raw).hexdigest(), *message_parts(raw))
 
 
 def inbox(s):
@@ -101,6 +126,8 @@ def inbox(s):
         raise ValueError("Authorize Gmail locally first")
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
+
+    from .profile import prefs
 
     path = HOME / "data/gmail-token.json"
     creds = Credentials.from_authorized_user_file(
@@ -110,6 +137,7 @@ def inbox(s):
         creds.refresh(Request())
         path.write_text(creds.to_json(), encoding="utf-8")
     count = 0
+    read_alerts = prefs(s).gmail_alert_links
     with httpx.Client(
         base_url="https://gmail.googleapis.com/gmail/v1/users/me/messages/",
         headers={"Authorization": "Bearer " + creds.token},
@@ -138,7 +166,28 @@ def inbox(s):
                 subject = next(
                     (h["value"] for h in headers if h["name"].lower() == "subject"), ""
                 )
-                count += suggest(s, key, subject, data.get("snippet", ""))
+                snippet = data.get("snippet", "")
+                links = []
+                if (
+                    read_alerts
+                    and classify(subject) == "Job alert"
+                    and 0 < data.get("sizeEstimate", 0) <= 3000000
+                ):
+                    raw = (
+                        client.get(ref["id"], params={"format": "raw"})
+                        .raise_for_status()
+                        .json()
+                    )
+                    try:
+                        encoded = raw["raw"]
+                        if len(encoded) <= 4000000:
+                            _, _, links = message_parts(
+                                base64.urlsafe_b64decode(encoded + "===")
+                            )
+                    except (KeyError, TypeError, ValueError):
+                        # An unreadable body should not prevent the metadata suggestion.
+                        pass
+                count += suggest(s, key, subject, snippet, links)
             if not listing.get("nextPageToken"):
                 break
             params["pageToken"] = listing["nextPageToken"]
@@ -146,7 +195,7 @@ def inbox(s):
     return count
 
 
-def notify(summary):
+def notify(summary, *, include_smtp=True):
     cfg = configured()
     if not cfg["notifications"]:
         return
@@ -159,7 +208,7 @@ def notify(summary):
         )
         if not r.raise_for_status().json().get("ok"):
             raise ValueError("Telegram did not confirm")
-    if cfg["smtp"]:
+    if cfg["smtp"] and include_smtp:
         msg = EmailMessage()
         msg["Subject"] = "ApplyPilot daily summary"
         msg["From"] = os.environ["SMTP_USER"]

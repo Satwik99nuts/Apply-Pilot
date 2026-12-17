@@ -1,15 +1,17 @@
 import csv
 import io
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import Field
 from sqlalchemy import select
+from sqlalchemy import update as sql_update
 
-from .db import HOME, Answer, Application, Interview, Job, Letter, Resume, record, stamp
+from .db import HOME, Answer, Application, Interview, Job, Letter, Resume, now, record, stamp
 from .dependencies import DB, get
 from .matching import rescore
 from .materials import change, prepare
@@ -28,6 +30,35 @@ def generate(key: int, s: DB, opts: Options):
     rescore(s, False)
     r = prepare(s, get(s, Job, key), opts.one_page, opts.template)
     return {"message": f"Prepared resume v{r.id}, letter and draft answers"}
+
+
+class ReminderAction(Model):
+    due: date
+    action: Literal["clear", "tomorrow", "week"]
+
+
+@router.post("/applications/{key}/reminder")
+def manage_reminder(key: int, s: DB, body: ReminderAction):
+    today = now().date()
+    if body.due > today:
+        raise HTTPException(409, "Reminder is not due yet.")
+    if body.action == "clear":
+        follow_up = ""
+        message = "Reminder cleared"
+    else:
+        days = 1 if body.action == "tomorrow" else 7
+        follow_up = (today + timedelta(days=days)).isoformat()
+        message = f"Reminder snoozed until {follow_up}"
+    application = s.scalar(
+        sql_update(Application)
+        .where(Application.id == key, Application.follow_up == body.due.isoformat())
+        .values(follow_up=follow_up)
+        .returning(Application)
+    )
+    if application is None:
+        raise HTTPException(409, "Reminder changed. Refresh and try again.")
+    change(s, application, application.status, f"{message} (was due {body.due})")
+    return {"message": message}
 
 
 class Update(Model):

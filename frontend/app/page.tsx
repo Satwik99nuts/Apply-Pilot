@@ -42,10 +42,16 @@ import {
   eligible,
   strong,
   Empty,
+  date,
   time,
 } from "../components/core";
 import { Track, Tracker, Library, Calendar } from "../components/tracker";
 import { Settings, Connections, Assistance } from "../components/automation";
+import {
+  EmailDrafts,
+  EmailEditor,
+  PersonalReports,
+} from "../components/outreach";
 import { Analytics } from "../components/analytics";
 import Overview from "../components/overview";
 import { Imports, ProfileForm, Boards, JobDetails } from "../components/forms";
@@ -68,6 +74,7 @@ const groups = [
       ["Interview Calendar", CalendarDays],
       ["Resume Manager", Files],
       ["Cover Letters", Mail],
+      ["Email Drafts", Send],
       ["Analytics", ChartNoAxesCombined],
     ],
   },
@@ -98,6 +105,7 @@ export default function Home() {
     [collapsed, collapse] = useState(false),
     [drawer, setDrawer] = useState(false),
     [dialog, modal] = useState(""),
+    [postingUrl, setPostingUrl] = useState(""),
     [selected, open] = useState<number | null>(null),
     [q, setQ] = useState("");
   const file = useRef<HTMLInputElement>(null);
@@ -168,11 +176,9 @@ export default function Home() {
         headers: file ? {} : { "Content-Type": "application/json" },
         body: file ? body : JSON.stringify(body),
       });
-      const data = await r
-        .json()
-        .catch(() => ({
-          detail: "Request failed. Check the backend and Activity Logs.",
-        }));
+      const data = await r.json().catch(() => ({
+        detail: "Request failed. Check the backend and Activity Logs.",
+      }));
       if (!r.ok) throw Error(data.detail || "Could not save");
       await load();
       if (/^(Failed|Error)/.test(data.message)) {
@@ -189,7 +195,10 @@ export default function Home() {
     }
   }
   const upload = () => file.current?.click(),
-    importJob = () => modal("import");
+    importJob = () => {
+      setPostingUrl("");
+      modal("import");
+    };
   if (!s)
     return (
       <main className="loading">
@@ -211,9 +220,13 @@ export default function Home() {
   const job = s.jobs.find((j) => j.id === selected);
   const nav = groups.find((g) => g.pages.some((p) => p[0] === page));
   const notes = s.notifications.filter((n) => !n.dismissed),
-    reminders = s.jobs.filter(
-      (j) => j.application.follow_up && j.application.follow_up <= s.today,
-    );
+    reminders = s.jobs
+      .filter(
+        (j) => j.application.follow_up && j.application.follow_up <= s.today,
+      )
+      .sort((a, b) =>
+        a.application.follow_up.localeCompare(b.application.follow_up),
+      );
   const all = s.jobs.filter(active),
     dashboard = page === "Dashboard";
   return (
@@ -459,6 +472,7 @@ export default function Home() {
             {page === "Candidate Profile" && <ProfileForm key={s.revision} />}
             {page === "Integrations" && (
               <>
+                <PersonalReports />
                 <Boards />
                 <Connections />
               </>
@@ -471,6 +485,7 @@ export default function Home() {
             {page === "Application Queue" && <Tracker pending />}
             {page === "Resume Manager" && <Library />}
             {page === "Cover Letters" && <Library letters />}
+            {page === "Email Drafts" && <EmailDrafts />}
             {page === "Interview Calendar" && <Calendar />}
             {page === "Activity Logs" && (
               <section className="pad">
@@ -493,12 +508,24 @@ export default function Home() {
       </div>
       {job && (
         <JobDetails j={job}>
+          {job.draft && (
+            <EmailEditor
+              key={job.id + "-" + s.revision + job.draft.contacts[0].email}
+              job={job}
+              draft={job.draft}
+            />
+          )}
           <Track j={job} key={job.id + "-" + job.application.status}>
             <Assistance j={job} />
           </Track>
         </JobDetails>
       )}
-      {dialog === "import" && <Imports close={() => modal("")} />}
+      {dialog === "import" && (
+        <Imports
+          postingUrl={postingUrl}
+          close={() => modal(postingUrl ? "notes" : "")}
+        />
+      )}
       {dialog === "search" && (
         <Modal title="Search workspace" close={() => modal("")}>
           <input
@@ -544,18 +571,61 @@ export default function Home() {
           {!notes.length && !reminders.length && (
             <Empty>You’re up to date.</Empty>
           )}
-          {reminders.map((j) => (
-            <button
-              key={j.id}
-              className="entry"
-              onClick={() => {
-                modal("");
-                open(j.id);
-              }}
-            >
-              Follow up with {j.company} · {j.title}
-            </button>
-          ))}
+          {reminders.map((j) => {
+            const due = j.application.follow_up;
+            const act = (action: "clear" | "tomorrow" | "week") =>
+              mutate(`/applications/${j.application.id}/reminder`, {
+                due,
+                action,
+              });
+            return (
+              <div
+                key={j.id}
+                className="entry stack"
+                role="group"
+                aria-label={`Follow up with ${j.company} · ${j.title}`}
+              >
+                <button
+                  className="text-left"
+                  onClick={() => {
+                    modal("");
+                    open(j.id);
+                  }}
+                >
+                  <strong>
+                    Follow up with {j.company} · {j.title}
+                  </strong>
+                </button>
+                <p>
+                  {due === s.today ? "Due today" : "Overdue"} ·{" "}
+                  {date(due, true)}
+                </p>
+                <div className="row wrap">
+                  <Button
+                    variant="soft"
+                    disabled={busy}
+                    onClick={() => act("tomorrow")}
+                  >
+                    Snooze until tomorrow
+                  </Button>
+                  <Button
+                    variant="soft"
+                    disabled={busy}
+                    onClick={() => act("week")}
+                  >
+                    Snooze 7 days
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => act("clear")}
+                  >
+                    Clear reminder
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
           {notes.map((n) => (
             <div className="entry" key={n.id}>
               <button
@@ -572,6 +642,31 @@ export default function Home() {
                 · {n.title}
               </strong>
               <p className="pre">{n.details}</p>
+              {n.links.map(({ source, label, url }) => (
+                <div key={url} className="row wrap entry">
+                  <a
+                    className="grow"
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {source} · {label || url} ↗
+                  </a>
+                  {s.jobs.some((j) => j.url === url) ? (
+                    <strong>Already tracked</strong>
+                  ) : (
+                    <Button
+                      variant="soft"
+                      onClick={() => {
+                        setPostingUrl(url);
+                        modal("import");
+                      }}
+                    >
+                      Review {source} job
+                    </Button>
+                  )}
+                </div>
+              ))}
               {n.kind === "Job alert" ? (
                 <Button variant="soft" onClick={importJob}>
                   Import job

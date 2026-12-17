@@ -7,24 +7,37 @@ import re
 import socket
 import threading
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree as XML
 from sqlalchemy import func, select
 
-from .db import Application, Company, History, Job, Listing, Match, record, stamp
-from .matching import extract, rescore
+from .alerts import posting
+from .db import Application, Company, History, Job, Listing, Match, now, record, stamp
+from .matching import INDIA, extract, rescore
 from .schemas import JobInput
 
 
 def plain(value):
-    return BeautifulSoup(html.unescape(value or ""), "html.parser").get_text(" ", strip=True)[
-        :85000
-    ]
+    doc = BeautifulSoup(html.unescape(value or ""), "html.parser")
+    for a in doc.find_all("a", href=True):
+        href = a["href"]
+        if href.lower().startswith("mailto:"):
+            address = unquote(href[7:].split("?")[0]).strip()
+            if re.fullmatch(r"[^@\s,;]+@[^@\s,;]+", address) and address not in a.get_text():
+                a.append(" " + address)
+    return doc.get_text(" ", strip=True)[:85000]
+
+
+def description_text(text, rich):
+    # A plaintext version often loses an address behind a "send CV" mailto link.
+    if rich and "mailto:" in rich.lower():
+        return plain(rich)
+    return text or plain(rich)
 
 
 def parse_date(v):
@@ -97,10 +110,154 @@ def feed_rows(raw):
         )
 
 
+def remote_search():
+    """Read a bounded, rolling sample. Never send profile fields to a search service."""
+    import json
+
+    today = now()
+    topics = ("python", "data", "machine learning", "backend", "frontend", "cloud")
+    offset = (today.toordinal() * 2 + int(today.hour >= 12)) % len(topics)
+    queries = [
+        *[{"employment_type": "Intern", "page": page} for page in (1, 2, 3)],
+        *[
+            {"seniority": "Entry-level", "q": q, "page": 1}
+            for q in ("software", "developer", topics[offset])
+        ],
+    ]
+    seen = set()
+    for query in queries:
+        result = json.loads(
+            fetch(
+                "https://himalayas.app/jobs/api/search",
+                {**query, "country": "IN", "sort": "recent"},
+            )
+        )
+        for x in result["jobs"]:
+            guid = x["guid"]
+            if guid in seen:
+                continue
+            seen.add(guid)
+            if not re.search(
+                r"\b(?:software|developer|programmer|front[ -]?end|back[ -]?end|full[ -]?stack|machine learning|ai|ml|devops|cloud|qa|sde|python|web|data (?:sci\w+|analyst|engineer\w*|analytics)|engineering intern)\b",
+                x["title"],
+                re.I,
+            ):
+                continue
+            expiry = x.get("expiryDate")
+            if expiry and expiry <= today.timestamp():
+                continue
+            places = x.get("locationRestrictions") or []
+            if places and not any(country.lower() in ("india", "in") for country in places):
+                continue
+            salary = x.get("minSalary")
+            period = x.get("salaryPeriod") or "annual"
+            yield dict(
+                external_id=guid,
+                url=x["applicationLink"],
+                company=x["companyName"],
+                title=x["title"],
+                description=plain(x.get("description") or x.get("excerpt")),
+                employment=x.get("employmentType") or "",
+                arrangement="Remote",
+                location="India" if places else "Worldwide",
+                compensation=f"{x.get('currency') or ''} {salary} {period}" if salary else "",
+                deadline=datetime.fromtimestamp(expiry, UTC).astimezone(today.tzinfo).date()
+                if expiry
+                else None,
+                # pubDate is the provider's last update, not the original posting date.
+            )
+
+
+def hiring_thread():
+    """Read only top-level employer postings in the latest monthly Who is hiring thread."""
+    import json
+
+    base = "https://hn.algolia.com/api/v1/"
+    hits = json.loads(fetch(base + "search_by_date", {"tags": "story,author_whoishiring"}))[
+        "hits"
+    ]
+    thread = next((x for x in hits if x["title"].startswith("Ask HN: Who is hiring?")), None)
+    if not thread or not str(thread["objectID"]).isdecimal():
+        raise ValueError("No hiring thread available")
+    story = json.loads(fetch(base + "items/" + str(thread["objectID"])))
+    if story.get("author") != "whoishiring" or not story.get("children"):
+        raise ValueError("Incomplete hiring thread")
+    for post in story["children"]:
+        raw = post.get("text") or ""
+        if not raw or post.get("type") != "comment" or not post.get("author"):
+            continue
+        heading = plain(re.split(r"<p\b|<br\b", raw, flags=re.I)[0]).splitlines()
+        description = plain(raw)
+        if not heading or re.search(
+            r"applications? (?:are )?closed|no longer (?:hiring|accepting)|position (?:is )?filled|seeking work",
+            description,
+            re.I,
+        ):
+            continue
+        header = heading[0]
+        columns = [x.strip() for x in header.split("|")]
+        company = re.split(r"\s+[\[(]?\s*https?://", columns[0])[0].strip()
+        title = next(
+            (
+                x
+                for x in columns[1:]
+                if re.search(
+                    r"\b(?:engineers?|engineering|developers?|data (?:analyst|scientist)|interns?|internships?|sde|full[ -]?stack|backend|frontend|software)\b",
+                    x,
+                    re.I,
+                )
+                and not x.startswith("http")
+            ),
+            "",
+        )
+        if (
+            not title
+            or not company
+            or len(company) > 160
+            or len(title) > 300
+            or "@" in title + company
+        ):
+            continue
+        india = re.search(INDIA, header, re.I)
+        remote = re.search(r"\bremote\b", header, re.I)
+        if not india and (
+            not remote
+            or re.search(
+                r"\b(?:onsite|hybrid|in person|usa?|canada|uk|eu|europe|latam|australia|germany|only)\b",
+                header,
+                re.I,
+            )
+        ):
+            continue
+        location = india[0] if india else "Remote"
+        if (
+            remote
+            and not india
+            and re.search(r"\b(?:worldwide|global|anywhere)\b", header, re.I)
+        ):
+            location = "Worldwide"
+        yield dict(
+            company=company,
+            title=title,
+            location=location,
+            description=description,
+            arrangement="Remote"
+            if remote and not re.search(r"hybrid|onsite", header, re.I)
+            else "",
+            posted=parse_date(post.get("created_at")),
+            external_id=str(post["id"]),
+            url=f"https://news.ycombinator.com/item?id={post['id']}",
+        )
+
+
 def rows(b):
     import json
 
-    if b.kind == "RSS":
+    if b.kind == "HN Hiring":
+        yield from hiring_thread()
+    elif b.kind == "Himalayas":
+        yield from remote_search()
+    elif b.kind == "RSS":
         url = urlsplit(b.token)
         if (
             url.scheme != "https"
@@ -145,7 +302,9 @@ def rows(b):
                 external_id=x.get("id") or x["jobUrl"].rstrip("/").split("/")[-1],
                 location=x.get("location") or "",
                 employment=x.get("employmentType") or "",
-                description=x.get("descriptionPlain") or plain(x.get("descriptionHtml")),
+                description=description_text(
+                    x.get("descriptionPlain"), x.get("descriptionHtml")
+                ),
                 arrangement=x.get("workplaceType") or ("Remote" if x.get("isRemote") else ""),
                 posted=parse_date(x.get("publishedAt")),
                 compensation=(x.get("compensation") or {}).get("compensationTierSummary")
@@ -168,9 +327,9 @@ def rows(b):
                     str(salary.get(k, "")) for k in ["currency", "min", "interval"]
                 ).strip()
                 desc = [
-                    x.get("descriptionPlain"),
+                    description_text(x.get("descriptionPlain"), x.get("description")),
                     *[plain(v.get("content")) for v in x.get("lists", [])],
-                    x.get("additionalPlain"),
+                    description_text(x.get("additionalPlain"), x.get("additional")),
                 ]
                 mode = x.get("workplaceType", "").replace("-", "").title()
                 yield dict(
@@ -196,6 +355,8 @@ def digest(value):
 def link_key(url):
     if not url:
         return None
+    if item := posting(url):
+        url = item[1]
     parts = urlsplit(url)
     host = parts.netloc.lower()
     path = parts.path.rstrip("/")
@@ -224,6 +385,9 @@ def link_key(url):
 
 
 def upsert(s, d, b=None, source="Manual"):
+    if not b and (item := posting(d.url)):
+        source, url = item
+        d = d.model_copy(update={"url": url})
     d = extract(d)
     key = link_key(d.url)
     fp = digest(re.sub(r"[\W_]+", " ", f"{d.company}|{d.title}|{d.location}".lower()).strip())
@@ -319,14 +483,14 @@ def invalidate(s, j):
 def sync(s, b):
     added = 0
     try:
-        items = [JobInput(**item, company=b.company) for item in rows(b)]
+        items = [JobInput(**{"company": b.company, **item}) for item in rows(b)]
         ids = {d.external_id for d in items}
         if None in ids or "" in ids or len(items) != len(ids):
             raise ValueError("Invalid board identifiers")
         with s.begin_nested():
             for d in items:
                 added += int(upsert(s, d, b)[1])
-            if b.kind != "RSS":
+            if b.kind not in ("RSS", "Himalayas"):
                 for listing in s.scalars(
                     select(Listing).where(Listing.board_id == b.id, Listing.active.is_(True))
                 ).all():
@@ -342,7 +506,8 @@ def sync(s, b):
                         job.closed = True
                         invalidate(s, job)
             rescore(s, False)
-        b.health = f"{len(items)} active · {added} new"
+        label = "found" if b.kind == "Himalayas" else "active"
+        b.health = f"{len(items)} {label} · {added} new"
         record(s, "Board synced", f"{b.company} · {b.health}")
         ok = True
     except Exception as e:

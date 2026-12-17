@@ -13,6 +13,7 @@ import {
   Field,
   Modal,
   Job,
+  SourceName,
   Empty,
   Badge,
   date,
@@ -138,7 +139,13 @@ export function ProfileForm() {
     </form>
   );
 }
-export function Imports({ close }: { close: () => void }) {
+export function Imports({
+  close,
+  postingUrl = "",
+}: {
+  close: () => void;
+  postingUrl?: string;
+}) {
   const { mutate, busy } = useApp();
   const [csv, setCsv] = useState(false);
   const [link, setLink] = useState(false);
@@ -239,8 +246,18 @@ export function Imports({ close }: { close: () => void }) {
             ) : (
               <>
                 <Field label="Application URL">
-                  <input type="url" name="url" placeholder="https://…" />
+                  <input
+                    type="url"
+                    name="url"
+                    defaultValue={postingUrl}
+                    placeholder="https://…"
+                  />
                 </Field>
+                <p>
+                  LinkedIn, Indeed and Naukri direct links are saved locally.
+                  Verify the company, title and description against the posting
+                  before importing.
+                </p>
                 <div className="two">
                   <Field label="Job title">
                     <input name="title" required />
@@ -292,6 +309,36 @@ export function Boards() {
     <>
       <section className="pad stack">
         <h2>Job boards</h2>
+        {[
+          {
+            kind: "Himalayas",
+            token: "IN",
+            company: "India and worldwide",
+            hint: "Remote technology roles and internships open to India. Six public searches per sync.",
+          },
+          {
+            kind: "HN Hiring",
+            token: "whoishiring",
+            company: "Who is hiring?",
+            hint: "Direct posts from the latest monthly hiring thread. Verify locations and requirements manually.",
+          },
+        ].map(({ hint, ...board }) =>
+          s.boards.some((b) => b.kind === board.kind) ? null : (
+            <div key={board.kind} className="row entry wrap">
+              <div className="grow">
+                <strong>{board.kind}</strong>
+                <p>{hint}</p>
+              </div>
+              <Button
+                variant="soft"
+                disabled={busy}
+                onClick={() => mutate("/boards", board)}
+              >
+                Add {board.kind}
+              </Button>
+            </div>
+          ),
+        )}
         {s.boards.map((b) => (
           <div key={b.id} className="row entry wrap">
             <span className="tile">
@@ -376,7 +423,7 @@ export function JobDetails({
       <div className="stack">
         <div className="row wrap">
           <strong>{j.company}</strong> · {j.location || "Location unknown"} ·{" "}
-          {j.source}
+          <SourceName job={j} />
           <Badge value={j.application.status} />
         </div>
         <div className="row wrap">

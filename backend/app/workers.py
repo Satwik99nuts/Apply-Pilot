@@ -29,6 +29,7 @@ from .integrations import configured, inbox, notify
 from .matching import rescore
 from .materials import change, prepare
 from .profile import current, prefs
+from .reports import activity, send_once
 from .schemas import SCHEDULE
 
 task_lock = threading.Lock()
@@ -50,7 +51,8 @@ def summary(s):
             select(func.count(cls.id)).where(cls.created.startswith(day), *conditions)
         )
 
-    verified = current(s).verified
+    profile, config = current(s), prefs(s)
+    verified = profile.verified
     values = {
         "Jobs discovered": len(new),
         "Eligible opportunities": len(eligible)
@@ -64,7 +66,18 @@ def summary(s):
                 Resume.created.startswith(day)
             )
         ),
+        "Attempts logged": sum(a.attempted.startswith(day) for j, a, m in rows),
+        "Open internships": sum(
+            "intern" in j.data["employment"].lower()
+            and not j.closed
+            and not a.submitted
+            and a.status not in ("Expired", "Withdrawn")
+            for j, a, _ in rows
+        ),
         "Applications submitted": sum(a.submitted.startswith(day) for j, a, m in rows),
+        "Attempted, receipt pending": sum(
+            bool(a.attempted) and not a.submitted for j, a, m in rows
+        ),
         "Pending reviews": sum(a.status == "Needs Review" for j, a, m in rows),
         "Deadlines within 7 days": sum(
             day <= (j.data["deadline"] or "") <= (today + timedelta(days=7)).isoformat()
@@ -82,6 +95,8 @@ def summary(s):
         + "\n\n"
         + "\n".join(f"{k} · {v}" for k, v in values.items())
     )
+    counts = text
+    text += "\n" + activity(s, rows, day, profile, config)
     (HOME / f"generated/reports/{day}.txt").write_text(text, encoding="utf-8")
     n = s.scalar(select(Notice).filter_by(external_id="daily-" + day))
     if n:
@@ -92,8 +107,12 @@ def summary(s):
             Notice(external_id="daily-" + day, title=day, kind="Daily report", details=text)
         )
     s.commit()
-    notify(text)
-    return f"Report saved · {day}"
+    result = f"Report saved · {day}"
+    if config.email_reports:
+        result += " · " + send_once(s, day, text, profile)
+    # Existing shared notification channels must never receive profile details or drafts.
+    notify(counts, include_smtp=not config.email_reports)
+    return result
 
 
 def perform(s, name):
@@ -186,7 +205,13 @@ def tick(dispatch=None):
         if not c.enabled:
             return
         local = now(c.zone)
-        due = [name for name, at in c.schedule.items() if at == local.strftime("%H:%M")]
+        clock = local.strftime("%H:%M")
+        due = [name for name, at in c.schedule.items() if at == clock]
+        if c.recover_reports and clock > c.schedule["report"]:
+            # Only recover today's missed report. Never replay a queue run or failed task.
+            key = f"{local.date()}-report"
+            if not s.scalar(select(Task.id).where(Task.key == key)):
+                due.append("report")
     for name in due:
         (dispatch or run_task)(name, f"{local.date()}-{name}")
 

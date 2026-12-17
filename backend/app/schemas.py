@@ -56,6 +56,10 @@ class Model(BaseModel):
     )
 
 
+class PacketApproval(Model):
+    preview_hash: str = Field(pattern="^[a-f0-9]{64}$")
+
+
 class Preferences(Model):
     roles: list[str] = ROLES
     locations: list[str] = ["India"]
@@ -70,6 +74,9 @@ class Preferences(Model):
     weights: dict[str, int] = WEIGHTS
     mode: Literal["Manual", "Assisted", "Automatic"] = "Assisted"
     enabled: bool = False
+    email_reports: bool = False
+    gmail_alert_links: bool = False
+    recover_reports: bool = False
     zone: str = "Asia/Kolkata"
     schedule: dict[str, str] = SCHEDULE
 
@@ -148,7 +155,7 @@ class JobInput(Model):
 
 
 class Source(Model):
-    kind: Literal["Greenhouse", "Lever", "Ashby", "RSS"]
+    kind: Literal["Greenhouse", "Lever", "Ashby", "RSS", "Himalayas", "HN Hiring"]
     token: str = Field(min_length=1, max_length=1000)
     company: str = Field(min_length=1, max_length=200)
 
@@ -158,6 +165,14 @@ class Source(Model):
             valid_link(self.token)
             if not self.token.startswith("https://"):
                 raise ValueError("Use HTTPS feeds")
+        elif self.kind == "HN Hiring":
+            if self.token != "whoishiring":
+                raise ValueError("Use the public monthly hiring thread")
+            self.company = "Who is hiring?"
+        elif self.kind == "Himalayas":
+            if self.token != "IN":
+                raise ValueError("Use IN for the India and worldwide search")
+            self.company = "India and worldwide"
         elif not re.fullmatch("[a-zA-Z0-9_-]+", self.token):
             raise ValueError("Use a board slug")
         return self

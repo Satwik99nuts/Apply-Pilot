@@ -16,6 +16,8 @@ from app.schemas import JobInput, Preferences, Profile
         ("Salary 3–6 LPA", "Review"),
         ("Salary 2–3 LPA", "Ineligible"),
         ("3+ years building backend systems", "Ineligible"),
+        ("Requirements: 3+ years, strong Python and SQL", "Ineligible"),
+        ("Our product has been live for 3+ years, serving teams", "Eligible"),
         ("2+ years of backend work", "Ineligible"),
         ("Batch of 2026 only", "Ineligible"),
         ("2026-2028 graduates", "Eligible"),

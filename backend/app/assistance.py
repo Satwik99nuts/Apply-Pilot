@@ -7,8 +7,9 @@ import re
 import time
 
 import httpx
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
+from . import ashby
 from .db import (
     HOME,
     Application,
@@ -52,24 +53,31 @@ def packet(s, a):
         for q in j.data["required"]
         if not bank.get(q) or bank.get(q) != letter.answers.get(q)
     ]
-    board = s.execute(
+    boards = s.execute(
         select(Board, Listing)
         .join(Listing)
         .where(
             Listing.job_id == j.id,
             Listing.active.is_(True),
             Board.enabled.is_(True),
-            Board.kind == "Lever",
+            Board.kind.in_(("Lever", "Ashby")),
+            Board.kind == j.data["source"],
         )
-    ).first()
+    ).all()
+    board = boards[0] if len(boards) == 1 else None
+    provider = board[0].kind if board else ""
     allowed = bool(
         board
-        and board[0].token == os.getenv("LEVER_APPROVED_BOARD")
+        and board[0].token == os.getenv(provider.upper() + "_APPROVED_BOARD")
         and re.fullmatch(r"[\w-]+", board[1].external_id)
         and not j.data["required"]
-        and configured()["lever"]
+        and configured()[provider.lower()]
+        and (provider == "Lever" or ashby.approved_posting(board[1].external_id))
     )
+    if provider == "Ashby" and allowed:
+        form = {"name": p.name, "email": p.email}
     return dict(
+        provider=provider,
         form=form,
         questions={q: letter.answers.get(q, "") for q in j.data["required"]},
         missing=missing,
@@ -86,13 +94,15 @@ def sign(payload):
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-def approve(s, a):
+def approve(s, a, preview_hash):
     from .matching import rescore
 
     rescore(s, False)
     data = packet(s, a)
     if dry() or not data["permitted"] or prefs(s).mode != "Automatic":
         raise ValueError("Live automation is disabled or this board is unsupported")
+    if preview_hash != sign(data):
+        raise ValueError("Packet changed. Preview the current version before approving.")
     if data["missing"] or a.attempted or a.submitted or a.status != "Ready to Apply":
         raise ValueError("Review application first")
     if s.scalar(select(Match).filter_by(job_id=a.job_id)).result["eligibility"] != "Eligible":
@@ -102,7 +112,7 @@ def approve(s, a):
         History(
             application_id=a.id,
             status=a.status,
-            note=f"Approved Lever submission for resume v{a.resume_id}",
+            note=f"Approved {data['provider']} submission for resume v{a.resume_id}",
         )
     )
     record(s, "Packet approved", f"Application {a.id}")
@@ -161,8 +171,30 @@ def process(s):
             change(s, a, "Needs Review", "The attachment changed. Regenerate the packet.")
             reviewed += 1
             continue
-        url = f"https://api.lever.co/v0/postings/{data['board']}/{data['external_id']}"
-        a.attempted = stamp()
+        if data["provider"] == "Ashby":
+            try:
+                ashby.check_form(data["external_id"])
+            except Exception:
+                change(
+                    s, a, "Needs Review", "Ashby form could not be verified. No submission."
+                )
+                reviewed += 1
+                continue
+        # Reserve only if the preview is still approved after any remote form check.
+        reserved = s.scalar(
+            update(Application)
+            .where(
+                Application.id == a.id,
+                Application.approval == sign(data),
+                Application.status == "Ready to Apply",
+                Application.attempted == "",
+                Application.submitted == "",
+            )
+            .values(attempted=stamp())
+            .returning(Application.id)
+        )
+        if reserved is None:
+            continue
         change(
             s,
             a,
@@ -173,24 +205,12 @@ def process(s):
         used += 1
         try:
             time.sleep(0.6)
-            response = httpx.post(
-                url,
-                params={"key": os.environ["LEVER_API_KEY"]},
-                data=data["form"],
-                files={"resume": ("resume.pdf", raw, "application/pdf")},
-                timeout=20,
-                follow_redirects=False,
-            )
-            result = response.json()
-            if (
-                response.status_code != 200
-                or result.get("ok") is not True
-                or not result.get("applicationId")
-            ):
-                raise ValueError("Unconfirmed")
-            a.confirmation = str(result["applicationId"])
+            if data["provider"] == "Ashby":
+                a.confirmation = ashby.submit(data, raw)
+            else:
+                a.confirmation = submit_lever(data, raw)
             a.submitted = stamp()
-            change(s, a, "Applied", "Lever confirmed receipt")
+            change(s, a, "Applied", f"{data['provider']} confirmed receipt")
             submitted += 1
         except Exception:
             change(
@@ -203,3 +223,22 @@ def process(s):
             reviewed += 1
         s.commit()
     return f"{submitted} confirmed · {reviewed} queued for manual review"
+
+
+def submit_lever(data, raw):
+    response = httpx.post(
+        f"https://api.lever.co/v0/postings/{data['board']}/{data['external_id']}",
+        params={"key": os.environ["LEVER_API_KEY"]},
+        data=data["form"],
+        files={"resume": ("resume.pdf", raw, "application/pdf")},
+        timeout=20,
+        follow_redirects=False,
+    )
+    result = response.json()
+    if (
+        response.status_code != 200
+        or result.get("ok") is not True
+        or not result.get("applicationId")
+    ):
+        raise ValueError("Unconfirmed")
+    return str(result["applicationId"])

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 
 import httpx
 import pytest
@@ -6,6 +7,35 @@ from app.db import HOME, now
 from app.integrations import classify
 from app.schemas import SCHEDULE
 from app.workers import run_task, tick
+
+
+def test_report_recovery(client, monkeypatch):
+    monkeypatch.setattr("app.workers.now", lambda *args: datetime(2026, 12, 17, 22, 5))
+    settings = {"enabled": True}
+    client.put("/api/preferences", json=settings)
+    dispatched = []
+
+    def collect(*args):
+        dispatched.append(args)
+
+    tick(collect)
+    settings.update(recover_reports=True, enabled=False)
+    client.put("/api/preferences", json=settings)
+    tick(collect)
+    assert not dispatched
+    settings.update(enabled=True)
+    client.put("/api/preferences", json=settings)
+    tick(collect)
+    assert dispatched == [("report", "2026-12-17-report")]
+    assert "Completed" in run_task(*dispatched[0])
+    tick(collect)
+    assert len(dispatched) == 1
+
+
+def test_headless_connection(client, monkeypatch):
+    monkeypatch.setenv("DESKTOP_OAUTH", "false")
+    assert client.get("/api/reports/google").json()["desktop"] is False
+    assert "desktop" in client.post("/api/reports/google").json()["detail"]
 
 
 def test_scheduler(candidate, job):
@@ -59,7 +89,13 @@ def test_dry_run(candidate, job, monkeypatch):
     c.post("/api/jobs", json=job)
     c.post("/api/jobs/1/prepare", json={})
     assert c.get("/api/applications/1/packet").json()["form"]["name"] == "Test Candidate"
-    assert c.post("/api/applications/1/approve").status_code == 422
+    preview = c.get("/api/applications/1/packet").json()
+    assert (
+        c.post(
+            "/api/applications/1/approve", json={"preview_hash": preview["preview_hash"]}
+        ).status_code
+        == 422
+    )
     assert c.post("/api/applications/1/dry-run").is_success
     assert not c.get("/api/state").json()["jobs"][0]["application"]["submitted"]
     c.put("/api/profile", json={"name": "Changed"})
@@ -102,7 +138,11 @@ def test_mock_receipt(candidate, monkeypatch, receipt):
     c.put("/api/preferences", json={"limit": 1, "mode": "Automatic"})
     for i in ["1", "2"]:
         assert c.post("/api/jobs/" + i + "/prepare", json={}).is_success
-        assert c.post("/api/applications/" + i + "/approve").is_success
+        path = "/api/applications/" + i
+        preview = c.get(path + "/packet").json()
+        assert c.post(
+            path + "/approve", json={"preview_hash": preview["preview_hash"]}
+        ).is_success
     for _ in range(2):
         run_task("queue")
     assert len(calls) == 1

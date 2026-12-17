@@ -9,6 +9,7 @@ const names: Record<string, string> = {
   refresh: "Refresh listings",
   queue: "Process queue",
   report: "Daily report",
+  delivery: "Personal email delivery",
   inbox: "Gmail sync",
 };
 export function Settings() {
@@ -46,8 +47,10 @@ export function Settings() {
             <h2>{c.enabled ? "Automation enabled" : "Automation paused"}</h2>
             <p>
               {c.mode} mode ·{" "}
-              {s.config.dry ? "Dry run only" : "Live integrations enabled"} ·{" "}
-              {c.zone}
+              {s.config.dry
+                ? "Application dry run"
+                : "Live integrations enabled"}{" "}
+              · {c.zone}
             </p>
           </div>
           <Button
@@ -70,6 +73,9 @@ export function Settings() {
         <p>
           Keep the computer awake and the backend running. Pausing stops future
           scheduled runs. Run now uses saved settings and works while paused.
+          {c.email_reports
+            ? " Your daily email is enabled separately."
+            : " Daily email is off. Set it up in Integrations."}
         </p>
       </section>
       <form
@@ -86,6 +92,37 @@ export function Settings() {
       >
         <section className="pad stack">
           <h2>Schedule</h2>
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={values.recover_reports}
+              onChange={(e) =>
+                setValues({ ...values, recover_reports: e.target.checked })
+              }
+            />
+            Run today’s missed report when scheduling resumes
+          </label>
+          <p>
+            If today’s scheduled time has passed, the next minute check can
+            generate a report and send it through enabled channels. Failed runs
+            and application submissions are never retried here.
+          </p>
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={values.gmail_alert_links}
+              onChange={(e) =>
+                setValues({ ...values, gmail_alert_links: e.target.checked })
+              }
+            />
+            Read complete new Gmail job alerts to extract posting links
+          </label>
+          <p>
+            Requires separate read-only Gmail access. During inbox sync,
+            ApplyPilot reads matching alerts up to 3 MB, keeping only the
+            subject, snippet and supported links. Review each job in
+            Notifications before importing.
+          </p>
           <div className="two">
             <Field label="Application mode">
               <select
@@ -109,9 +146,9 @@ export function Settings() {
           </div>
           {values.mode === "Automatic" && (
             <p>
-              Automatic mode requires an authorized Lever board, an approved
-              basic form and your separate approval for each exact packet. Other
-              applications go to review.
+              Automatic mode requires an authorized Lever or Ashby board, an
+              approved basic form and your separate approval for each exact
+              packet. Other applications go to review.
             </p>
           )}
           {Object.entries(values.schedule).map(([k, v]) => (
@@ -134,6 +171,14 @@ export function Settings() {
                 variant="outline"
                 disabled={busy}
                 onClick={() => {
+                  if (
+                    k === "report" &&
+                    c.email_reports &&
+                    !confirm(
+                      "Send today's report with open drafts to your linked mailbox? This uses today's single delivery.",
+                    )
+                  )
+                    return;
                   if (
                     k !== "queue" ||
                     s.config.dry ||
@@ -262,7 +307,8 @@ export function Settings() {
                   disabled={busy}
                   onClick={() => {
                     if (
-                      s.config.dry ||
+                      (s.config.dry &&
+                        !(t.name === "report" && c.email_reports)) ||
                       confirm("Retry this task with the current live settings?")
                     )
                       mutate("/tasks/" + t.name);
@@ -282,6 +328,9 @@ export function Settings() {
   );
 }
 type PacketData = {
+  provider: string;
+  external_id: string;
+  preview_hash: string;
   form: Record<string, string>;
   questions: Record<string, string>;
   missing: string[];
@@ -355,8 +404,18 @@ export function Assistance({ j }: { j: Job }) {
               ),
             )}
             <p>
-              Resume v{data.resume} attached · Cover letter included in comments
+              <a href={`/api/resumes/${data.resume}/pdf`}>
+                Review attached resume v{data.resume}
+              </a>
+              {data.form.comments && " · Cover letter included in comments"}
             </p>
+            {data.permitted && (
+              <p>
+                {data.provider} · {data.board} · Posting {data.external_id}
+                {data.provider === "Ashby" &&
+                  " · Only name, email and PDF will be sent."}
+              </p>
+            )}
             {data.missing.length > 0 && (
               <p>Required answers missing · {data.missing.join(", ")}</p>
             )}
@@ -378,14 +437,18 @@ export function Assistance({ j }: { j: Job }) {
                     confirm(
                       "Approve sending this exact packet to " +
                         data.board +
-                        " through Lever on the next queue run?",
+                        " through " +
+                        data.provider +
+                        " on the next queue run?",
                     ) &&
-                    (await mutate(path + "/approve"))
+                    (await mutate(path + "/approve", {
+                      preview_hash: data.preview_hash,
+                    }))
                   )
                     set(undefined);
                 }}
               >
-                Approve live Lever submission
+                Approve live {data.provider} submission
               </Button>
             ) : (
               <p>
@@ -424,6 +487,11 @@ export function Connections() {
       "Requires explicit board permission and a confirmed basic form. Configure only with the board administrator.",
     ],
     [
+      "ashby",
+      "Ashby submission",
+      "Requires employer authorization for one posting, a confirmed name, email and PDF form, and your approval of the exact packet.",
+    ],
+    [
       "ollama",
       "Local editing suggestions",
       "Set OLLAMA_MODEL to a locally installed model.",
@@ -434,7 +502,7 @@ export function Connections() {
       <h2>Optional connections</h2>
       <p>
         Keep credentials in the project .env file. Restart the API after
-        changes. Outbound summaries are{" "}
+        changes. Aggregate alerts are{" "}
         {s.config.notifications ? "enabled" : "off"}. Submission dry run is{" "}
         {s.config.dry ? "on" : "off"}.
       </p>
@@ -464,8 +532,8 @@ export function Connections() {
           <input name="file" required type="file" accept=".eml" />
         </Field>
         <p>
-          Check suggestions in Notifications. Review the message before updating
-          any tracker entry.
+          Open Notifications to review LinkedIn, Indeed and Naukri links. No
+          posting is opened or imported automatically.
         </p>
         <Button variant="outline">Classify email</Button>
       </form>

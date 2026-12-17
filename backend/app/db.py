@@ -211,6 +211,7 @@ class Interview(Row):
 
 class Notice(Row):
     __tablename__ = "notifications"
+    links: Mapped[list] = col(JSON, default=list, server_default="[]")
     external_id: Mapped[str] = col(unique=True)
     kind: Mapped[str]
     title: Mapped[str]

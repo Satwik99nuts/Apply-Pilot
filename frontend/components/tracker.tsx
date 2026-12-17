@@ -185,6 +185,12 @@ export function Track({ j, children }: { j: Job; children?: React.ReactNode }) {
         }}
       >
         <h2>Track application</h2>
+        {a.attempted && !a.submitted && (
+          <p>
+            Attempt recorded {time(a.attempted)}. Check for an employer receipt
+            before marking this as Applied. Further attempts are blocked.
+          </p>
+        )}
         <div className="two">
           <Field label="Status">
             <select
